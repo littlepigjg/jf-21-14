@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import type { Frame, Caption, CropConfig, ExportConfig } from '@/types';
+import type { Frame, Caption, CropConfig, ExportConfig, Scene, FrameSimilarity, SceneDetectionOptions } from '@/types';
 import { generateId, cloneImageData, createBlankImageData } from '@/utils/imageUtils';
+import { detectScenes } from '@/utils/sceneDetector';
 
 interface EditorStore {
   frames: Frame[];
@@ -15,6 +16,13 @@ interface EditorStore {
   canvasHeight: number;
   showImportDialog: boolean;
   showExportDialog: boolean;
+  scenes: Scene[];
+  frameSimilarities: FrameSimilarity[];
+  selectedSceneId: string | null;
+  sceneFilterEnabled: boolean;
+  isDetectingScenes: boolean;
+  sceneDetectionProgress: number;
+  sceneThreshold: number;
 
   setFrames: (frames: Frame[]) => void;
   setSelectedFrameIndex: (index: number) => void;
@@ -37,6 +45,18 @@ interface EditorStore {
 
   setCrop: (crop: Partial<CropConfig>) => void;
   setExportConfig: (config: Partial<ExportConfig>) => void;
+
+  runSceneDetection: (options?: SceneDetectionOptions) => Promise<void>;
+  setScenes: (scenes: Scene[], similarities: FrameSimilarity[]) => void;
+  setSelectedSceneId: (id: string | null) => void;
+  setSceneFilterEnabled: (enabled: boolean) => void;
+  setSceneThreshold: (threshold: number) => void;
+  updateSceneLabel: (id: string, label: string) => void;
+  clearScenes: () => void;
+
+  selectFramesInScene: (sceneId: string) => number[];
+  deleteSceneFrames: (sceneId: string) => void;
+  setSceneFramesDelay: (sceneId: string, delay: number) => void;
 
   clearAll: () => void;
 }
@@ -72,6 +92,13 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
   canvasHeight: 480,
   showImportDialog: false,
   showExportDialog: false,
+  scenes: [],
+  frameSimilarities: [],
+  selectedSceneId: null,
+  sceneFilterEnabled: false,
+  isDetectingScenes: false,
+  sceneDetectionProgress: 0,
+  sceneThreshold: 0.35,
 
   setFrames: (frames) => {
     if (frames.length > 0) {
@@ -93,9 +120,19 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
           width: exportCfg.width || firstFrame.width,
           height: exportCfg.height || firstFrame.height,
         },
+        scenes: [],
+        frameSimilarities: [],
+        selectedSceneId: null,
       });
     } else {
-      set({ frames, selectedFrameIndex: -1, currentFrameIndex: 0 });
+      set({
+        frames,
+        selectedFrameIndex: -1,
+        currentFrameIndex: 0,
+        scenes: [],
+        frameSimilarities: [],
+        selectedSceneId: null,
+      });
     }
   },
 
@@ -219,6 +256,131 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
   setCrop: (crop) => set({ crop: { ...get().crop, ...crop } }),
   setExportConfig: (config) => set({ exportConfig: { ...get().exportConfig, ...config } }),
 
+  runSceneDetection: async (options) => {
+    const state = get();
+    if (state.frames.length === 0 || state.isDetectingScenes) return;
+
+    set({ isDetectingScenes: true, sceneDetectionProgress: 0 });
+
+    try {
+      const threshold = options?.threshold ?? state.sceneThreshold;
+      const result = await detectScenes(state.frames, {
+        ...options,
+        threshold,
+        onProgress: (p) => {
+          set({ sceneDetectionProgress: p });
+          options?.onProgress?.(p);
+        },
+      });
+      set({
+        scenes: result.scenes,
+        frameSimilarities: result.similarities,
+        selectedSceneId: result.scenes.length > 0 ? result.scenes[0].id : null,
+      });
+    } finally {
+      set({ isDetectingScenes: false, sceneDetectionProgress: 0 });
+    }
+  },
+
+  setScenes: (scenes, similarities) => {
+    set({
+      scenes,
+      frameSimilarities: similarities,
+      selectedSceneId: scenes.length > 0 ? scenes[0].id : null,
+    });
+  },
+
+  setSelectedSceneId: (id) => set({ selectedSceneId: id }),
+  setSceneFilterEnabled: (enabled) => set({ sceneFilterEnabled: enabled }),
+  setSceneThreshold: (threshold) => set({ sceneThreshold: threshold }),
+
+  updateSceneLabel: (id, label) => {
+    const state = get();
+    const newScenes = state.scenes.map((s) =>
+      s.id === id ? { ...s, label } : s
+    );
+    set({ scenes: newScenes });
+  },
+
+  clearScenes: () => {
+    set({
+      scenes: [],
+      frameSimilarities: [],
+      selectedSceneId: null,
+      sceneFilterEnabled: false,
+    });
+  },
+
+  selectFramesInScene: (sceneId) => {
+    const state = get();
+    const scene = state.scenes.find((s) => s.id === sceneId);
+    if (!scene) return [];
+    const indices: number[] = [];
+    for (let i = scene.startFrameIndex; i <= scene.endFrameIndex; i++) {
+      indices.push(i);
+    }
+    return indices;
+  },
+
+  deleteSceneFrames: (sceneId) => {
+    const state = get();
+    const scene = state.scenes.find((s) => s.id === sceneId);
+    if (!scene || state.frames.length === 0) return;
+
+    const indicesToDelete = new Set<number>();
+    for (let i = scene.startFrameIndex; i <= scene.endFrameIndex; i++) {
+      indicesToDelete.add(i);
+    }
+
+    const newFrames = state.frames.filter((_, i) => !indicesToDelete.has(i));
+    const remainingScenes = state.scenes.filter((s) => s.id !== sceneId);
+
+    if (newFrames.length === 0) {
+      set({
+        frames: [],
+        selectedFrameIndex: -1,
+        currentFrameIndex: 0,
+        scenes: [],
+        frameSimilarities: [],
+        selectedSceneId: null,
+      });
+    } else {
+      const deletedCount = scene.endFrameIndex - scene.startFrameIndex + 1;
+      const adjustedScenes = remainingScenes.map((s) => {
+        if (s.startFrameIndex > scene.endFrameIndex) {
+          return {
+            ...s,
+            startFrameIndex: s.startFrameIndex - deletedCount,
+            endFrameIndex: s.endFrameIndex - deletedCount,
+          };
+        }
+        return s;
+      });
+
+      set({
+        frames: newFrames,
+        selectedFrameIndex: Math.min(scene.startFrameIndex, newFrames.length - 1),
+        currentFrameIndex: Math.min(scene.startFrameIndex, newFrames.length - 1),
+        scenes: adjustedScenes,
+        selectedSceneId: adjustedScenes.length > 0 ? adjustedScenes[0].id : null,
+      });
+    }
+  },
+
+  setSceneFramesDelay: (sceneId, delay) => {
+    const state = get();
+    const scene = state.scenes.find((s) => s.id === sceneId);
+    if (!scene) return;
+
+    const newFrames = [...state.frames];
+    for (let i = scene.startFrameIndex; i <= scene.endFrameIndex; i++) {
+      if (newFrames[i]) {
+        newFrames[i] = { ...newFrames[i], delay: Math.max(10, delay) };
+      }
+    }
+    set({ frames: newFrames });
+  },
+
   clearAll: () =>
     set({
       frames: [],
@@ -229,5 +391,11 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
       currentFrameIndex: 0,
       showImportDialog: false,
       showExportDialog: false,
+      scenes: [],
+      frameSimilarities: [],
+      selectedSceneId: null,
+      sceneFilterEnabled: false,
+      isDetectingScenes: false,
+      sceneDetectionProgress: 0,
     }),
 }));

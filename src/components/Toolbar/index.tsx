@@ -9,8 +9,11 @@ import {
   Trash2,
   Gauge,
   Sparkles,
+  Film,
+  Loader2,
 } from 'lucide-react';
 import { useEditorStore } from '@/stores/editorStore';
+import { cn } from '@/lib/utils';
 
 export default function Toolbar() {
   const {
@@ -24,6 +27,9 @@ export default function Toolbar() {
     playbackSpeed,
     setPlaybackSpeed,
     clearAll,
+    scenes,
+    isDetectingScenes,
+    runSceneDetection,
   } = useEditorStore();
 
   const handlePrevFrame = () => {
@@ -77,6 +83,27 @@ export default function Toolbar() {
         >
           <Download className="w-4 h-4" />
           导出 GIF
+        </button>
+
+        <button
+          onClick={() => runSceneDetection()}
+          disabled={frames.length < 2 || isDetectingScenes}
+          className={cn(
+            'flex items-center gap-1.5 px-3 py-1.5 text-white rounded-lg text-sm font-medium transition-all',
+            isDetectingScenes
+              ? 'bg-amber-600 cursor-not-allowed'
+              : scenes.length > 0
+              ? 'bg-emerald-600 hover:bg-emerald-500 hover:shadow-lg hover:shadow-emerald-500/25'
+              : 'bg-slate-700 hover:bg-slate-600 hover:shadow-lg hover:shadow-slate-500/25'
+          )}
+          title={scenes.length > 0 ? `已检测到 ${scenes.length} 个场景，点击重新检测` : '检测场景'}
+        >
+          {isDetectingScenes ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Film className="w-4 h-4" />
+          )}
+          {isDetectingScenes ? '检测中...' : scenes.length > 0 ? `${scenes.length} 场景` : '场景检测'}
         </button>
 
         <button

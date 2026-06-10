@@ -8,6 +8,13 @@ import {
   Plus,
   Trash2,
   Clock,
+  Film,
+  Filter,
+  Pencil,
+  Check,
+  X,
+  Trash,
+  Settings,
 } from 'lucide-react';
 import { useEditorStore } from '@/stores/editorStore';
 import type { Caption } from '@/types';
@@ -189,6 +196,260 @@ function CaptionEditor({ caption }: { caption: Caption }) {
   );
 }
 
+function SceneManager() {
+  const {
+    scenes,
+    frames,
+    selectedSceneId,
+    sceneFilterEnabled,
+    isDetectingScenes,
+    sceneDetectionProgress,
+    sceneThreshold,
+    runSceneDetection,
+    setSelectedSceneId,
+    setSceneFilterEnabled,
+    setSceneThreshold,
+    updateSceneLabel,
+    clearScenes,
+    deleteSceneFrames,
+    setSceneFramesDelay,
+    setCurrentFrameIndex,
+    setSelectedFrameIndex,
+  } = useEditorStore();
+
+  const [editingSceneId, setEditingSceneId] = useState<string | null>(null);
+  const [editingLabel, setEditingLabel] = useState('');
+  const [sceneDelay, setSceneDelay] = useState(100);
+
+  const selectedScene = scenes.find((s) => s.id === selectedSceneId);
+
+  const handleRunDetection = async () => {
+    await runSceneDetection();
+  };
+
+  const handleStartEdit = (id: string, currentLabel: string) => {
+    setEditingSceneId(id);
+    setEditingLabel(currentLabel);
+  };
+
+  const handleSaveLabel = (id: string) => {
+    if (editingLabel.trim()) {
+      updateSceneLabel(id, editingLabel.trim());
+    }
+    setEditingSceneId(null);
+  };
+
+  const handleJumpToScene = (scene: typeof scenes[0]) => {
+    setSelectedSceneId(scene.id);
+    setCurrentFrameIndex(scene.startFrameIndex);
+    setSelectedFrameIndex(scene.startFrameIndex);
+  };
+
+  const handleDeleteScene = (sceneId: string) => {
+    if (confirm('确定删除该场景的所有帧？')) {
+      deleteSceneFrames(sceneId);
+    }
+  };
+
+  return (
+    <PanelSection
+      title="场景检测"
+      icon={<Film className="w-4 h-4 text-violet-400" />}
+      defaultOpen={true}
+    >
+      <div className="space-y-3">
+        {isDetectingScenes ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+            <span className="text-xs text-slate-400">检测中...</span>
+            <span className="text-xs text-violet-400 font-mono">{sceneDetectionProgress}%</span>
+          </div>
+            <div className="w-full h-2 bg-slate-700 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-violet-500 transition-all duration-200"
+                style={{ width: `${sceneDetectionProgress}%` }}
+              />
+            </div>
+          </div>
+        ) : scenes.length === 0 ? (
+          <div className="space-y-2">
+            <p className="text-xs text-slate-500">自动分析帧间视觉相似度，识别场景切换</p>
+            <button
+              onClick={handleRunDetection}
+              disabled={frames.length < 2}
+              className="w-full flex items-center justify-center gap-1.5 py-2 bg-violet-600 hover:bg-violet-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm rounded-lg transition-colors"
+            >
+              <Film className="w-4 h-4" />
+              开始场景检测
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-400">检测阈值</span>
+                <span className="text-xs text-slate-300 font-mono">{sceneThreshold.toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.1}
+                max={0.8}
+                step={0.05}
+                value={sceneThreshold}
+                onChange={(e) => setSceneThreshold(Number(e.target.value))}
+                className="w-full h-1 bg-slate-700 rounded-full appearance-none cursor-pointer accent-violet-500"
+              />
+              <p className="text-[10px] text-slate-500">阈值越低越敏感，检测到的场景越多</p>
+              <div className="flex gap-2">
+                <button
+                  onClick={handleRunDetection}
+                  disabled={frames.length < 2}
+                  className="flex-1 flex items-center justify-center gap-1 py-1.5 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed text-slate-200 text-xs rounded-lg transition-colors"
+                >
+                  <Settings className="w-3 h-3" />
+                  重新检测
+                </button>
+                <button
+                  onClick={clearScenes}
+                  className="flex items-center justify-center gap-1 py-1.5 px-2 bg-slate-700 hover:bg-slate-600 text-slate-400 hover:text-orange-400 text-xs rounded-lg transition-colors"
+                  title="清除场景"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sceneFilterEnabled}
+                  onChange={(e) => setSceneFilterEnabled(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-600 text-violet-600 focus:ring-violet-500 bg-slate-900"
+                />
+                <span className="text-sm text-slate-300 flex items-center gap-1">
+                  <Filter className="w-3.5 h-3.5" />
+                  仅显示选中场景
+                </span>
+              </label>
+            </div>
+
+            <div className="space-y-1.5 max-h-56 overflow-y-auto -mx-1 px-1">
+              {scenes.map((scene) => {
+                const frameCount = scene.endFrameIndex - scene.startFrameIndex + 1;
+                const isSelected = scene.id === selectedSceneId;
+                const isEditing = editingSceneId === scene.id;
+
+                return (
+                  <div
+                    key={scene.id}
+                    className={cn(
+                      'p-2 rounded-lg border transition-all cursor-pointer',
+                      isSelected
+                        ? 'bg-violet-600/20 border-violet-500/50'
+                        : 'bg-slate-800/50 border-slate-700/50 hover:bg-slate-700/50',
+                    )}
+                    onClick={() => handleJumpToScene(scene)}
+                  >
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <div
+                        className="w-3 h-3 rounded-full flex-shrink-0"
+                        style={{ backgroundColor: scene.dominantColor }}
+                      />
+                      {isEditing ? (
+                        <div className="flex-1 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="text"
+                            value={editingLabel}
+                            onChange={(e) => setEditingLabel(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleSaveLabel(scene.id);
+                              if (e.key === 'Escape') setEditingSceneId(null);
+                            }}
+                            autoFocus
+                            className="flex-1 px-1.5 py-0.5 bg-slate-900 border border-slate-600 rounded text-xs text-white focus:outline-none focus:border-violet-500"
+                          />
+                          <button
+                            onClick={() => handleSaveLabel(scene.id)}
+                            className="p-0.5 hover:bg-slate-600 text-emerald-400 rounded"
+                          >
+                            <Check className="w-3 h-3" />
+                          </button>
+                          <button
+                            onClick={() => setEditingSceneId(null)}
+                            className="p-0.5 hover:bg-slate-600 text-slate-400 rounded"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
+                          <span className="flex-1 text-xs font-medium text-slate-200 truncate">
+                            {scene.label}
+                          </span>
+                        )}
+                      {!isEditing && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleStartEdit(scene.id, scene.label);
+                          }}
+                          className="p-0.5 hover:bg-slate-700 text-slate-400 hover:text-violet-400 rounded transition-colors opacity-0 group-hover:opacity-100"
+                          title="重命名"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-slate-400 font-mono">
+                        {scene.startFrameIndex + 1}-{scene.endFrameIndex + 1}
+                      </span>
+                      <span className="text-slate-500">{frameCount} 帧</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {selectedScene && (
+              <div className="pt-2 border-t border-slate-700 space-y-2">
+                <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-400">场景帧时长</span>
+                <span className="text-xs text-slate-300 font-mono">{sceneDelay}ms</span>
+              </div>
+              <input
+                type="range"
+                min="10"
+                max="5000"
+                step="10"
+                value={sceneDelay}
+                onChange={(e) => setSceneDelay(Number(e.target.value))}
+                className="w-full h-1 bg-slate-700 rounded-full appearance-none cursor-pointer accent-violet-500"
+              />
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setSceneFramesDelay(selectedScene.id, sceneDelay)}
+                  className="flex-1 py-1.5 bg-violet-600 hover:bg-violet-500 text-white text-xs rounded-lg transition-colors"
+                >
+                  应用时长
+                </button>
+                <button
+                  onClick={() => handleDeleteScene(selectedScene.id)}
+                  className="flex items-center justify-center gap-1 py-1.5 px-2 bg-slate-700 hover:bg-red-600 text-slate-400 hover:text-red-400 text-xs rounded-lg transition-colors"
+                  title="删除场景帧"
+                >
+                  <Trash className="w-3 h-3" />
+                </button>
+              </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </PanelSection>
+  );
+}
+
 export default function PropertyPanel() {
   const {
     captions,
@@ -210,6 +471,8 @@ export default function PropertyPanel() {
       <div className="p-3 border-b border-slate-700">
         <h3 className="text-sm font-semibold text-slate-200">属性设置</h3>
       </div>
+
+      <SceneManager />
 
       <PanelSection
         title="全局帧时长"
